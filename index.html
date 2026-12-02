@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#b00020">
+<link rel="manifest" href="manifest.json">
+<title>Breaking News</title>
+<style>
+  :root { --bg:#fff; --fg:#161616; --muted:#6b6b6b; --card:#f4f4f4; --accent:#b00020; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#121212; --fg:#eee; --muted:#9a9a9a; --card:#1e1e1e; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--fg); padding-bottom:env(safe-area-inset-bottom); }
+  header { position:sticky; top:0; background:var(--accent); color:#fff; padding:14px 16px; display:flex; justify-content:space-between; align-items:center; z-index:2; }
+  header h1 { margin:0; font-size:1.15rem; }
+  button { font:inherit; border:0; border-radius:8px; padding:8px 12px; background:#fff; color:var(--accent); font-weight:600; }
+  .bar { padding:12px 16px; display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; font-size:.9rem; }
+  .bar label { display:flex; gap:6px; align-items:center; }
+  #status { padding:0 16px 8px; color:var(--muted); font-size:.8rem; }
+  .item { display:block; margin:8px 16px; padding:12px; background:var(--card); border-radius:10px; text-decoration:none; color:inherit; }
+  .src { font-size:.7rem; font-weight:700; color:var(--accent); text-transform:uppercase; }
+  .t { font-weight:600; margin:4px 0; }
+  .d { font-size:.85rem; color:var(--muted); }
+  .time { font-size:.7rem; color:var(--muted); margin-top:6px; }
+</style>
+</head>
+<body>
+<header><h1>🔴 Breaking News</h1><button id="notifBtn">Enable alerts</button></header>
+<div class="bar" id="sources"></div>
+<div class="bar"><label><input type="checkbox" id="onlyBreaking"> Only "breaking" headlines</label></div>
+<div id="status">Loading…</div>
+<main id="list"></main>
+
+<script>
+const SOURCES = [
+  { id:'bbc',  name:'BBC',        url:'https://feeds.bbci.co.uk/news/world/rss.xml' },
+  { id:'cnn',  name:'CNN',        url:'http://rss.cnn.com/rss/edition.rss' },
+  { id:'aj',   name:'Al Jazeera', url:'https://www.aljazeera.com/xml/rss/all.xml' },
+  { id:'guard',name:'The Guardian',url:'https://www.theguardian.com/world/rss' },
+];
+const POLL_MS = 2 * 60 * 1000;
+const MAX_NOTIFS_PER_REFRESH = 3;
+
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+let enabled = load('enabled', Object.fromEntries(SOURCES.map(s => [s.id, true])));
+let seen = new Set(load('seen', []));
+let firstRun = !localStorage.getItem('seen');
+let onlyBreaking = load('onlyBreaking', false);
+let swReg = null;
+
+const $ = id => document.getElementById(id);
+const strip = h => { const d = document.createElement('div'); d.innerHTML = h || ''; return (d.textContent || '').trim(); };
+
+function renderSources() {
+  $('sources').innerHTML = '';
+  SOURCES.forEach(s => {
+    const l = document.createElement('label');
+    l.innerHTML = `<input type="checkbox" ${enabled[s.id] ? 'checked' : ''}> ${s.name}`;
+    l.firstChild.onchange = e => { enabled[s.id] = e.target.checked; save('enabled', enabled); refresh(); };
+    $('sources').appendChild(l);
+  });
+  $('onlyBreaking').checked = onlyBreaking;
+  $('onlyBreaking').onchange = e => { onlyBreaking = e.target.checked; save('onlyBreaking', onlyBreaking); };
+}
+
+async function fetchSource(s) {
+  const r = await fetch('https://api.rss2json.com/v1/api.json?rss_url=' + encodeURIComponent(s.url));
+  const j = await r.json();
+  if (j.status !== 'ok') throw new Error(s.name);
+  return j.items.map(i => ({
+    key: i.guid || i.link, source: s.name, title: strip(i.title),
+    desc: strip(i.description).slice(0, 160), link: i.link,
+    time: new Date((i.pubDate || '').replace(' ', 'T') + 'Z').getTime() || Date.now()
+  }));
+}
+
+async function notify(item) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const opts = { body: item.desc || item.source, tag: item.key, data: { url: item.link }, icon: 'icon.svg' };
+  const title = `${item.source}: ${item.title}`;
+  try { swReg ? await swReg.showNotification(title, opts) : new Notification(title, opts); } catch {}
+}
+
+async function refresh() {
+  $('status').textContent = 'Updating…';
+  const active = SOURCES.filter(s => enabled[s.id]);
+  const results = await Promise.allSettled(active.map(fetchSource));
+  let items = results.flatMap(r => r.status === 'fulfilled' ? r.value : []);
+  const failed = results.filter(r => r.status === 'rejected').length;
+  items.sort((a, b) => b.time - a.time);
+
+  const fresh = items.filter(i => !seen.has(i.key));
+  if (!firstRun) {
+    const toNotify = fresh.filter(i => !onlyBreaking || /breaking|live|urgent/i.test(i.title)).slice(0, MAX_NOTIFS_PER_REFRESH);
+    for (const i of toNotify) await notify(i);
+  }
+  items.forEach(i => seen.add(i.key));
+  save('seen', [...seen].slice(-500));
+  firstRun = false;
+
+  $('list').innerHTML = items.slice(0, 40).map(i => `
+    <a class="item" href="${i.link}" target="_blank" rel="noopener">
+      <div class="src">${i.source}</div><div class="t">${i.title}</div>
+      <div class="d">${i.desc}</div><div class="time">${new Date(i.time).toLocaleString()}</div>
+    </a>`).join('');
+  $('status').textContent = `Updated ${new Date().toLocaleTimeString()}` + (failed ? ` · ${failed} source(s) failed` : '') +
+    ' · keep the app open to receive alerts';
+}
+
+function updateBtn() {
+  const p = 'Notification' in window ? Notification.permission : 'denied';
+  $('notifBtn').textContent = p === 'granted' ? 'Alerts on ✓' : 'Enable alerts';
+}
+$('notifBtn').onclick = async () => {
+  if ('Notification' in window) await Notification.requestPermission();
+  updateBtn();
+};
+
+(async () => {
+  if ('serviceWorker' in navigator) {
+    try { swReg = await navigator.serviceWorker.register('sw.js'); } catch {}
+  }
+  renderSources(); updateBtn();
+  refresh();
+  setInterval(refresh, POLL_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+})();
+</script>
+</body>
+</html>
