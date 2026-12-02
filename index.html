@@ -28,6 +28,10 @@
 <header><h1>🔴 Breaking News</h1><button id="notifBtn">Enable alerts</button></header>
 <div class="bar" id="sources"></div>
 <div class="bar"><label><input type="checkbox" id="onlyBreaking"> Only "breaking" headlines</label></div>
+<div class="bar">
+  <label><input type="checkbox" id="dailyOn"> Daily headline at</label>
+  <input type="time" id="dailyTime" value="08:00">
+</div>
 <div id="status">Loading…</div>
 <main id="list"></main>
 
@@ -76,11 +80,26 @@ async function fetchSource(s) {
   }));
 }
 
-async function notify(item) {
+let dailyOn = load('dailyOn', true);
+let dailyTime = load('dailyTime', '08:00');
+let lastItems = [];
+
+async function notify(item, prefix = '', tag = item.key) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
-  const opts = { body: item.desc || item.source, tag: item.key, data: { url: item.link }, icon: 'icon.svg' };
-  const title = `${item.source}: ${item.title}`;
+  const opts = { body: item.desc || item.source, tag, data: { url: item.link }, icon: 'icon.svg' };
+  const title = `${prefix}${item.source}: ${item.title}`;
   try { swReg ? await swReg.showNotification(title, opts) : new Notification(title, opts); } catch {}
+}
+
+function checkDaily() {
+  if (!dailyOn || !lastItems.length) return;
+  const now = new Date();
+  const today = now.toLocaleDateString('sv'); // YYYY-MM-DD in local time
+  if (load('lastDaily', '') === today) return;
+  const [h, m] = dailyTime.split(':').map(Number);
+  if (now.getHours() * 60 + now.getMinutes() < h * 60 + m) return;
+  save('lastDaily', today);
+  notify(lastItems[0], '📰 Daily: ', 'daily-' + today);
 }
 
 async function refresh() {
@@ -99,6 +118,8 @@ async function refresh() {
   items.forEach(i => seen.add(i.key));
   save('seen', [...seen].slice(-500));
   firstRun = false;
+  if (items.length) lastItems = items;
+  checkDaily();
 
   $('list').innerHTML = items.slice(0, 40).map(i => `
     <a class="item" href="${i.link}" target="_blank" rel="noopener">
@@ -123,8 +144,14 @@ $('notifBtn').onclick = async () => {
     try { swReg = await navigator.serviceWorker.register('sw.js'); } catch {}
   }
   renderSources(); updateBtn();
+  $('dailyOn').checked = dailyOn;
+  $('dailyTime').value = dailyTime;
+  $('dailyOn').onchange = e => { dailyOn = e.target.checked; save('dailyOn', dailyOn); checkDaily(); };
+  $('dailyTime').onchange = e => { dailyTime = e.target.value || '08:00'; save('dailyTime', dailyTime); checkDaily(); };
+  try { await swReg.periodicSync.register('daily-news', { minInterval: 12 * 60 * 60 * 1000 }); } catch {}
   refresh();
   setInterval(refresh, POLL_MS);
+  setInterval(checkDaily, 60 * 1000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 })();
 </script>
