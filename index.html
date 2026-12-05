@@ -259,6 +259,31 @@
     gap: 8px;
     align-items: center;
   }
+  .seg {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    gap: 2px;
+  }
+  .seg button {
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 700;
+    border: 0;
+    border-radius: 999px;
+    padding: 5px 11px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    transition: background .18s, color .18s, box-shadow .18s;
+  }
+  .seg button.active {
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: var(--shadow);
+  }
   .chip {
     display: inline-flex;
     align-items: center;
@@ -590,7 +615,14 @@
 
 <div class="container">
   <div class="controls">
-    <div class="pills" id="sources"></div>
+    <div class="pills">
+      <div class="seg" id="regionTabs" role="tablist" aria-label="Region filter">
+        <button type="button" data-region="all">All</button>
+        <button type="button" data-region="world">🌍 World</button>
+        <button type="button" data-region="hu">🇭🇺 Hungary</button>
+      </div>
+      <div class="pills" id="sources"></div>
+    </div>
     <div class="prefs">
       <label><input type="checkbox" id="onlyBreaking"> Breaking/urgent only</label>
       <label><input type="checkbox" id="dailyOn"> Daily at <input type="time" id="dailyTime" value="08:00"></label>
@@ -613,23 +645,30 @@
 
 <script>
 const SOURCES = [
-  { id:'bbc',   name:'BBC',          color:'#c8102e', url:'https://feeds.bbci.co.uk/news/world/rss.xml' },
-  { id:'aj',    name:'Al Jazeera',   color:'#d97706', url:'https://www.aljazeera.com/xml/rss/all.xml' },
-  { id:'guard', name:'The Guardian', color:'#2563eb', url:'https://www.theguardian.com/world/rss' },
-  { id:'npr',   name:'NPR',          color:'#0d9488', url:'https://feeds.npr.org/1004/rss.xml' },
-  { id:'f24',   name:'France 24',    color:'#0284c7', url:'https://www.france24.com/en/rss' },
+  { id:'bbc',       name:'BBC',          region:'world', color:'#c8102e', url:'https://feeds.bbci.co.uk/news/world/rss.xml' },
+  { id:'aj',        name:'Al Jazeera',   region:'world', color:'#d97706', url:'https://www.aljazeera.com/xml/rss/all.xml' },
+  { id:'guard',     name:'The Guardian', region:'world', color:'#2563eb', url:'https://www.theguardian.com/world/rss' },
+  { id:'npr',       name:'NPR',          region:'world', color:'#0d9488', url:'https://feeds.npr.org/1004/rss.xml' },
+  { id:'f24',       name:'France 24',    region:'world', color:'#0284c7', url:'https://www.france24.com/en/rss' },
+  { id:'telex',     name:'Telex',        region:'hu',    color:'#059669', url:'https://telex.hu/rss' },
+  { id:'24hu',      name:'24.hu',        region:'hu',    color:'#dc2626', url:'https://24.hu/feed/' },
+  { id:'hvg',       name:'HVG',          region:'hu',    color:'#ea580c', url:'https://hvg.hu/rss' },
+  { id:'portfolio', name:'Portfolio',    region:'hu',    color:'#4f46e5', url:'https://www.portfolio.hu/rss/all.xml' },
+  { id:'index',     name:'Index',        region:'hu',    color:'#e11d48', url:'https://index.hu/24ora/rss/' },
 ];
 
 const POLL_MS = 2 * 60 * 1000;
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_NOTIFS_PER_REFRESH = 3;
-const BREAKING_RE = /\b(breaking|live|urgent|alert|developing|just in)\b/i;
+const BREAKING_RE = /(?:^|[^\p{L}])(breaking|live|urgent|alert|developing|just in|rendkívüli|élő|sürgős|percről percre)(?=[^\p{L}]|$)/iu;
 
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
 const storedEnabled = load('enabled', {});
 let enabled = Object.fromEntries(SOURCES.map(s => [s.id, storedEnabled[s.id] ?? true]));
+let region = load('region', 'all');
+if (!['all', 'world', 'hu'].includes(region)) region = 'all';
 let seen = new Set(load('seen', []));
 let firstRun = !localStorage.getItem('seen');
 let onlyBreaking = load('onlyBreaking', false);
@@ -701,9 +740,16 @@ function relTime(ts) {
   return `${day}d ago`;
 }
 
+function renderRegionTabs() {
+  document.querySelectorAll('#regionTabs button').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.region === region);
+  });
+}
+
 function renderSources() {
+  renderRegionTabs();
   $('sources').innerHTML = '';
-  SOURCES.forEach(s => {
+  SOURCES.filter(s => region === 'all' || s.region === region).forEach(s => {
     const lbl = document.createElement('label');
     lbl.className = 'chip' + (enabled[s.id] ? ' active' : '');
     lbl.style.setProperty('--chip-color', s.color);
@@ -733,6 +779,7 @@ async function fetchSource(s) {
       key: i.guid || i.link,
       sourceId: s.id,
       source: s.name,
+      region: s.region,
       color: s.color,
       title: strip(i.title),
       desc: strip(i.description).slice(0, 180),
@@ -766,6 +813,7 @@ function checkDaily() {
 function getFilteredItems() {
   const q = query.trim().toLowerCase();
   return allItems.filter(i => {
+    if (region !== 'all' && i.region !== region) return false;
     if (onlyBreaking && !i.isBreaking) return false;
     if (q && !(i.title.toLowerCase().includes(q) || i.desc.toLowerCase().includes(q) || i.source.toLowerCase().includes(q))) {
       return false;
@@ -775,7 +823,8 @@ function getFilteredItems() {
 }
 
 function renderTicker() {
-  const top = allItems.slice(0, 10);
+  const pool = region === 'all' ? allItems : allItems.filter(i => i.region === region);
+  const top = pool.slice(0, 10);
   if (!top.length) {
     $('tickerBar').hidden = true;
     return;
@@ -948,6 +997,16 @@ $('searchInput').oninput = e => {
   renderFeed();
   updateStatus();
 };
+document.querySelectorAll('#regionTabs button').forEach(btn => {
+  btn.onclick = () => {
+    region = btn.dataset.region;
+    save('region', region);
+    renderSources();
+    renderTicker();
+    renderFeed();
+    updateStatus();
+  };
+});
 $('onlyBreaking').checked = onlyBreaking;
 $('onlyBreaking').onchange = e => {
   onlyBreaking = e.target.checked;

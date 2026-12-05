@@ -2,7 +2,7 @@
 
 [![License: DJ-NCSA v1.0.0](https://img.shields.io/badge/License-DJ--NCSA%20v1.0.0-blue.svg)](https://github.com/DenesJardany/license/blob/v1.0.0/LICENSE)
 
-A lightweight, installable PWA for live world breaking headlines from BBC, Al Jazeera, The Guardian, NPR, and France 24, featuring a live breaking wire ticker, source filters, headline search, browser notifications, and scheduled daily headlines.
+A lightweight, installable PWA for live world and Hungarian breaking headlines (BBC, Al Jazeera, The Guardian, NPR, France 24, Telex, 24.hu, HVG, Portfolio, and Index), featuring a live breaking wire ticker, region & source filters, headline search, browser notifications, and scheduled daily headlines.
 
 **Live App:** https://denesjardany.github.io/Breaking-News/
 
